@@ -108,6 +108,9 @@ export const ScamAwarenessSimulator: React.FC<ScamAwarenessSimulatorProps> = ({
       }
     }
     activeSourcesRef.current.clear();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setIsSpeakingAudio(false);
   }, []);
 
@@ -241,8 +244,25 @@ export const ScamAwarenessSimulator: React.FC<ScamAwarenessSimulatorProps> = ({
         }
       } catch (err) {
         if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Neural TTS unavailable.';
+
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 1.02;
+            utterance.onend = () => setIsSpeakingAudio(false);
+            utterance.onerror = () => setIsSpeakingAudio(false);
+            setIsSpeakingAudio(true);
+            setTtsWarning('Playing via browser speech (Neural TTS daily quota reached).');
+            window.speechSynthesis.speak(utterance);
+            return;
+          } catch {
+            // fall through to silent warning
+          }
+        }
+
         setIsSpeakingAudio(false);
-        const msg = err instanceof Error ? err.message : 'Unable to play caller voice.';
         setTtsWarning(msg);
       }
     },
@@ -312,6 +332,8 @@ export const ScamAwarenessSimulator: React.FC<ScamAwarenessSimulatorProps> = ({
     stopDictation();
     setErrorMessage(null);
 
+    const prevMessages = messages;
+    const prevTurn = turnNumber;
     const nextTurn = turnNumber + 1;
     const visitorMsg: RoleplayDialogueMessage = {
       id: `visitor-${nextTurn}-${Date.now()}`,
@@ -320,7 +342,7 @@ export const ScamAwarenessSimulator: React.FC<ScamAwarenessSimulatorProps> = ({
       turnNumber: nextTurn,
     };
 
-    const updatedHistory = [...messages, visitorMsg];
+    const updatedHistory = [...prevMessages, visitorMsg];
     setMessages(updatedHistory);
     setUserInput('');
     setTurnNumber(nextTurn);
@@ -381,6 +403,9 @@ export const ScamAwarenessSimulator: React.FC<ScamAwarenessSimulatorProps> = ({
         void speakCallerLine(data.callerLine, data.speechStyle);
       }
     } catch (err) {
+      setMessages(prevMessages);
+      setTurnNumber(prevTurn);
+      setUserInput(trimmed);
       const msg = err instanceof Error ? err.message : 'Unable to reach simulation API.';
       setErrorMessage(msg);
     } finally {

@@ -113,48 +113,21 @@ function sanitizeText(input: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-async function prewarmOpeningLines() {
-  if (!ttsAi) return;
-  await Promise.allSettled(
-    Object.values(SIMULATION_PRESETS).map(async (preset) => {
-      const cacheKey = `${preset.voiceName}|${preset.openingSpeechStyle}|${preset.openingLine}`;
-      if (ttsPcmCache.has(cacheKey)) return;
-
-      const stream = await ttsAi.models.generateContentStream({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: preset.openingLine,
-                speechMetadata: { style: preset.openingSpeechStyle },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: preset.voiceName },
-            },
-          },
-        },
-      });
-
-      const chunks: Buffer[] = [];
-      for await (const chunk of stream) {
-        const b64 = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-        if (b64) {
-          chunks.push(Buffer.from(b64, 'base64'));
-        }
-      }
-      if (chunks.length > 0) {
-        setPcmCache(cacheKey, Buffer.concat(chunks));
-      }
-    })
-  );
+function formatApiError(err: unknown, fallback: string): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : fallback;
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('"code":429') || raw.includes('429')) {
+    return {
+      status: 429,
+      message: 'Gemini API rate/daily quota reached. Wait briefly or check billing in Settings > Secrets.',
+    };
+  }
+  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
+    return {
+      status: 403,
+      message: 'Invalid or missing Gemini API key. Check GEMINI_API_KEY in Settings > Secrets.',
+    };
+  }
+  return { status: 502, message: fallback };
 }
 
 async function startServer() {
@@ -332,8 +305,8 @@ Respond as the fictional caller in JSON matching the schema.`;
         latencyMs: Date.now() - startMs,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to generate caller turn.';
-      res.status(502).json({ error: message });
+      const formatted = formatApiError(err, 'Unable to generate caller turn.');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -415,13 +388,17 @@ Respond as the fictional caller in JSON matching the schema.`;
       }
       res.end();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Speech synthesis failed.';
+      const formatted = formatApiError(err, 'Speech synthesis failed.');
       if (!res.headersSent) {
-        res.status(502).json({ error: message });
+        res.status(formatted.status).json({ error: formatted.message });
       } else {
         res.end();
       }
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   if (!IS_PROD) {
@@ -441,8 +418,6 @@ Respond as the fictional caller in JSON matching the schema.`;
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`NeuroCall server listening on http://0.0.0.0:${PORT}`);
-    // Pre-warm opening call voices in the background so "Answer Call" plays with 0ms wait.
-    void prewarmOpeningLines();
   });
 }
 
