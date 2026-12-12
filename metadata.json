@@ -1,0 +1,6 @@
+{
+  "name": "NeuroCall AI — Real-Time Voice-Clone & Call Fraud Defense Console",
+  "description": "Enterprise real-time voice-clone detection, call telemetry forensics, dynamic risk scoring, and step-up fraud defense console for Telecom SIM/eSIM swaps and Banking wire workflows.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
